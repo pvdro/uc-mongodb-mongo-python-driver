@@ -19,12 +19,13 @@ import os
 import sys
 from io import BytesIO
 
+from gridfs.synchronous.grid_file import GridFS, GridFSBucket
+
 sys.path[0:0] = [""]
 
 from test import client_context, unittest
 from test.utils import (
     OvertCommandListener,
-    SpecTestCreator,
     rs_client,
     single_client,
     wait_until,
@@ -34,7 +35,6 @@ from typing import List
 
 from bson import encode
 from bson.raw_bson import RawBSONDocument
-from gridfs import GridFS, GridFSBucket
 from pymongo import WriteConcern
 from pymongo.errors import (
     CollectionInvalid,
@@ -50,6 +50,9 @@ from pymongo.synchronous import client_session
 from pymongo.synchronous.client_session import TransactionOptions
 from pymongo.synchronous.command_cursor import CommandCursor
 from pymongo.synchronous.cursor import Cursor
+from pymongo.synchronous.helpers import next
+
+_IS_SYNC = True
 
 _TXN_TESTS_DEBUG = os.environ.get("TRANSACTION_TESTS_DEBUG")
 
@@ -62,17 +65,17 @@ UNPIN_TEST_MAX_ATTEMPTS = 50
 
 class TransactionsBase(SpecRunner):
     @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
+    def _setup_class(cls):
+        super()._setup_class()
         if client_context.supports_transactions():
             for address in client_context.mongoses:
                 cls.mongos_clients.append(single_client("{}:{}".format(*address)))
 
     @classmethod
-    def tearDownClass(cls):
+    def _tearDown_class(cls):
         for client in cls.mongos_clients:
             client.close()
-        super().tearDownClass()
+        super()._tearDown_class()
 
     def maybe_skip_scenario(self, test):
         super().maybe_skip_scenario(test)
@@ -124,14 +127,14 @@ class TestTransactions(TransactionsBase):
         coll.insert_one({})
         with client.start_session() as s:
             with s.start_transaction(write_concern=WriteConcern(w=1)):
-                self.assertTrue(coll.insert_one({}, session=s).acknowledged)
-                self.assertTrue(coll.insert_many([{}, {}], session=s).acknowledged)
-                self.assertTrue(coll.bulk_write([InsertOne({})], session=s).acknowledged)
-                self.assertTrue(coll.replace_one({}, {}, session=s).acknowledged)
-                self.assertTrue(coll.update_one({}, {"$set": {"a": 1}}, session=s).acknowledged)
-                self.assertTrue(coll.update_many({}, {"$set": {"a": 1}}, session=s).acknowledged)
-                self.assertTrue(coll.delete_one({}, session=s).acknowledged)
-                self.assertTrue(coll.delete_many({}, session=s).acknowledged)
+                self.assertTrue((coll.insert_one({}, session=s)).acknowledged)
+                self.assertTrue((coll.insert_many([{}, {}], session=s)).acknowledged)
+                self.assertTrue((coll.bulk_write([InsertOne({})], session=s)).acknowledged)
+                self.assertTrue((coll.replace_one({}, {}, session=s)).acknowledged)
+                self.assertTrue((coll.update_one({}, {"$set": {"a": 1}}, session=s)).acknowledged)
+                self.assertTrue((coll.update_many({}, {"$set": {"a": 1}}, session=s)).acknowledged)
+                self.assertTrue((coll.delete_one({}, session=s)).acknowledged)
+                self.assertTrue((coll.delete_many({}, session=s)).acknowledged)
                 coll.find_one_and_delete({}, session=s)
                 coll.find_one_and_replace({}, {}, session=s)
                 coll.find_one_and_update({}, {"$set": {"a": 1}}, session=s)
@@ -260,7 +263,7 @@ class TestTransactions(TransactionsBase):
             return gfs.find(*args, **kwargs).next()
 
         def gridfs_open_upload_stream(*args, **kwargs):
-            bucket.open_upload_stream(*args, **kwargs).write(b"1")
+            (bucket.open_upload_stream(*args, **kwargs)).write(b"1")
 
         gridfs_ops = [
             (gfs.put, (b"123",)),
@@ -364,6 +367,10 @@ class TestTransactions(TransactionsBase):
         # Make sure the collection exists.
         coll.insert_one({})
         self.assertEqual(client.topology_description.topology_type_name, "Single")
+
+        def find(*args, **kwargs):
+            return coll.find(*args, **kwargs)
+
         ops = [
             (coll.bulk_write, [[InsertOne[dict]({})]]),
             (coll.insert_one, [{}]),
@@ -380,7 +387,7 @@ class TestTransactions(TransactionsBase):
             (coll.count_documents, [{}]),
             (coll.distinct, ["foo"]),
             (coll.aggregate, [[]]),
-            (coll.find, [{}]),
+            (find, [{}]),
             (coll.aggregate_raw_batches, [[]]),
             (coll.find_raw_batches, [{}]),
             (coll.database.command, ["find", coll.name]),
@@ -389,7 +396,7 @@ class TestTransactions(TransactionsBase):
             with client.start_session() as s, s.start_transaction():
                 res = f(*args, session=s)  # type:ignore[operator]
                 if isinstance(res, (CommandCursor, Cursor)):
-                    list(res)
+                    res.to_list()
 
 
 class PatchSessionTimeout:
