@@ -28,6 +28,7 @@ import time
 import traceback
 import unittest
 import warnings
+from asyncio import iscoroutinefunction
 
 try:
     import ipaddress
@@ -46,6 +47,8 @@ from pymongo.uri_parser import parse_uri
 
 if HAVE_SSL:
     import ssl
+
+_IS_SYNC = True
 
 # Enable debug output for uncollectable objects. PyPy does not have set_debug.
 if hasattr(gc, "set_debug"):
